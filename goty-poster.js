@@ -49,7 +49,7 @@ export async function publicGotyPoster({ year, rows, settings, coverUrl, interac
   const css = gameOfTheYearExportCss({ theme, main, accent, gradient: theme.gradient ? theme.gradientColor : main, bg: background, glowPrimary: sourceColor(theme.glowPrimary), glowSecondary: sourceColor(theme.glowSecondary) });
   const cards = rows.map((row, index) => {
     const cover = covers[index];
-    const game = row.game || { title: "Choose your pick" };
+    const game = row.game || { title: "Choose your game" };
     const studio = [game.developer, game.publisher && game.publisher !== game.developer ? game.publisher : ""].filter(Boolean).join(" / ");
     const genres = Array.isArray(game.genres) ? game.genres : String(game.genres || "").split(",");
     const tags = [...new Set([...genres, ...(Array.isArray(game.tags) ? game.tags : [])].map(tag => String(tag).trim()).filter(Boolean))].slice(0, 2);
@@ -67,7 +67,7 @@ export async function publicGotyPoster({ year, rows, settings, coverUrl, interac
         </div>
         ${olderYear ? `<div class="goty-export-card-meta"><span class="goty-export-release-year">${escape(olderYear)}</span></div>` : ""}
       </article>
-      ${interactive && row.key !== "fun" ? `<button type="button" class="icon-button goty-export-remove" data-remove-category="${escape(row.key)}" data-sound-action="delete" aria-label="Remove ${escape(row.label)} category">×</button>` : ""}
+      ${interactive && row.key !== "fun" ? `<button type="button" class="icon-button goty-export-remove" data-remove-category="${escape(row.key)}" data-sound-action="delete" aria-label="${row.game ? 'Clear ' + escape(row.game.title) + ' from ' + escape(row.label) : 'Remove ' + escape(row.label) + ' category'}">×</button>` : ""}
     </div>`;
   });
   if (interactive && rows.length < 8) cards.push(`<div class="goty-export-item"><button class="goty-export-card goty-export-add-section" type="button" data-add-category aria-label="Add categories"><span aria-hidden="true">+</span><span class="goty-export-add-label">Add category</span></button></div>`);
@@ -87,9 +87,14 @@ export async function publicGotyPoster({ year, rows, settings, coverUrl, interac
       .goty-export-card{border-width:2px}
       .goty-export-add-section{position:absolute;top:42px;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;width:435px;height:304px;background:rgba(0,0,0,.5);color:#fff;font:700 72px/1 monospace;cursor:pointer}
       .goty-export-add-section::after{display:none}
+      .goty-export-add-section:is(:hover,:focus-visible){border-color:${controls};color:${controls}}
+      .goty-export-add-section:focus-visible{outline:2px solid ${controls};outline-offset:3px}
       .goty-export-add-label{font:700 22px/1.3 "Cascadia Code",monospace}
       .goty-export-card[role=button]:focus-visible{outline:3px solid ${main};outline-offset:3px}
       .goty-export-card[role=button]:hover{border-color:${main}}
+      [data-category] .goty-export-category{cursor:grab;user-select:none}
+      [data-category].is-dragging .goty-export-category{cursor:grabbing}
+      [data-category].is-drop-target .goty-export-card,[data-category] .goty-export-category:focus-visible{outline:3px solid ${controls};outline-offset:3px}
       .goty-export-cover-fallback{position:relative;background:rgba(0,0,0,.5)}
       .goty-export-add{position:absolute;inset:0;display:grid;place-items:center;font:700 72px/1 monospace;color:#fff}
       .goty-export-removable .goty-export-category{padding-right:44px;box-sizing:border-box}
@@ -98,12 +103,14 @@ export async function publicGotyPoster({ year, rows, settings, coverUrl, interac
       .goty-export-poster footer{right:62px;max-width:1796px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
       .goty-export-credit{display:grid;gap:6px;min-width:0}
       .goty-export-date{flex:none;white-space:nowrap}
+      .goty-preview-date{position:relative;flex:none}
+      .goty-export-poster footer .goty-preview-count{position:absolute;right:0;bottom:calc(100% + 12px);white-space:nowrap}
       .goty-export-poster footer span{overflow-wrap:anywhere;white-space:normal}
     </style></head><body><div class="goty-export-poster">
       <img class="goty-export-logo" src="${escape(logo)}" alt="">
       <header class="goty-export-head"><h1>My Games of the Year ${escape(year)}</h1></header>
       <main class="goty-export-grid">${cardRows}</main>
-      <footer><div class="goty-export-credit"><span>Created with</span><span>${escape(location.host + "/goty")}</span></div><time class="goty-export-date" datetime="${escape(createdAt.toISOString())}">${escape(createdDate)}</time></footer>
+      <footer><div class="goty-export-credit"><span>Created with</span><span>${escape(location.host + "/goty")}</span></div>${interactive ? `<div class="goty-preview-date"><span class="goty-preview-count">${rows.filter(row => row.game?.title).length} / 8</span>` : ""}<time class="goty-export-date" datetime="${escape(createdAt.toISOString())}">${escape(createdDate)}</time>${interactive ? "</div>" : ""}</footer>
     </div></body></html>`,
   };
 }

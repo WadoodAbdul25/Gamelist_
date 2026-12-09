@@ -32,6 +32,8 @@ let soundIconsReady = false;
 let heroGames = [];
 let hostDisappointment = null;
 let heroSignature = "";
+let hostSignedIn = false;
+let hostDataReady = false;
 const mobileLayout = matchMedia("(max-width:689px)");
 // Match the main mobile header: hide after leaving the top, reveal at the top.
 const mobileHeader = $(".goty-nav");
@@ -75,11 +77,63 @@ function save() {
   catch { $("#status").textContent = "Device storage is unavailable. You can still download your image."; }
 }
 
+async function hostSessionActive() {
+  try {
+    const response = await fetch("/api/auth", { cache:"no-store", signal:AbortSignal.timeout(5000) });
+    return response.ok && (await response.json()).ok === true;
+  } catch { return false; }
+}
+function renderHostImport() {
+  const button = $("#importHostPicks");
+  button.hidden = !hostSignedIn || !hostDataReady;
+  button.textContent = `Import yours, ${String(site.defaultOwner || "User").trim() || "User"}`;
+}
+hostSessionActive().then(active => { hostSignedIn = active; renderHostImport(); });
+window.addEventListener("storage", event => {
+  if (event.key === "gamelist-editor-signal") hostSessionActive().then(active => { hostSignedIn = active; renderHostImport(); });
+});
+$("#importHostPicks").addEventListener("click", async () => {
+  const button = $("#importHostPicks"), status = $("#hostImportStatus");
+  button.disabled = true; button.setAttribute("aria-busy", "true");
+  status.hidden = true;
+  try {
+    hostSignedIn = await hostSessionActive();
+    if (!hostSignedIn) { renderHostImport(); throw new Error("Sign in to your Gamelist to import your picks."); }
+    const response = await fetch("/api/sync", { cache:"no-store", signal:AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error("Could not load your saved picks. Please try again.");
+    const data = await response.json();
+    if (!data.settings || !Array.isArray(data.games)) throw new Error("Could not load your saved picks. Please try again.");
+    const games = new Map(data.games.filter(game => !game.deletedAt && game.title).map(game => [String(game.id), game]));
+    const hostPicks = data.settings.gameOfTheYear?.[year]?.picks || {};
+    let imported = 0, skipped = 0;
+    for (const [key, id] of Object.entries(hostPicks)) {
+      const game = games.get(String(id));
+      if (!game || !definition(key)) continue;
+      if (!categoryState.active.includes(key)) {
+        if (categoryState.active.length >= MAX_GOTY_CATEGORIES) { skipped++; continue; }
+        categoryState.active.push(key);
+      }
+      picks()[key] = {
+        id: /^\d+$/.test(String(game.igdbId || "")) ? `igdb:${game.igdbId}` : String(game.id),
+        igdbId: game.igdbId, title:game.title, cover:game.cover || "",
+        year:String(game.releaseDate || "").slice(0, 4) || game.year || "", releaseDate:game.releaseDate || "",
+        developer:game.developer || "", publisher:game.publisher || "", genres:game.genres || [], tags:game.tags || [],
+        metadataVersion:game.metadataVersion || 0,
+      };
+      imported++;
+    }
+    if (imported) { save(); render(); }
+    status.textContent = imported ? `Imported ${imported} of your picks.` : `No saved GOTY picks for ${year} were imported.`;
+    if (skipped) status.textContent += ` Make room in your 8 categories to import ${skipped} more.`;
+  } catch (error) { status.textContent = error.message || "Could not import your picks. Please try again."; }
+  finally { status.hidden = false; button.disabled = false; button.removeAttribute("aria-busy"); }
+});
+
 function applyTheme() {
-  applySiteTheme(site);
+  applySiteTheme({ ...site, defaultOwner: "", customTheme: { ...site.customTheme, gamelistIcon: "assets/branding/Icon.png" } });
   setSoundsDisabled(site.disableSounds === true);
   renderSoundToggle();
-  if (!site.defaultOwner) $(".brand span").textContent = "Gamelist";
+  $(".brand span").textContent = "Gamelist";
   document.title = `My GOTYs ${year}`;
 }
 
@@ -98,16 +152,15 @@ $("#localSoundToggle").addEventListener("click", () => { setSessionSoundsEnabled
 
 function render() {
   $("#headingYear").textContent = year;
-  $("#picksHeading").textContent = "Make your picks";
+  $("#picksHeading").textContent = "Choose 'em";
   shareRevision++; cachedShare = null;
-  $("#pickCount").textContent = `${selected().length} / ${MAX_GOTY_CATEGORIES}`;
   $("#download").disabled = downloading || !canShare();
   syncDownloadVisibility();
   $("#status").textContent = "";
   renderHero();
   $("#mobilePicks").innerHTML = activeCategories(categoryState).map(([key, label]) => {
     const game = picks()[key]; const cover = game && coverUrl(game);
-    return `<article class="goty-card goty-mobile-card${game ? "" : " goty-mobile-empty"}"><button class="goty-category-choice" type="button" data-pick="${html(key)}" aria-label="${html(label + ': ' + (game?.title || 'Choose a game'))}"><span class="goty-category">${html(label)}</span><span class="goty-cover ${cover ? "" : "goty-empty-cover"}">${cover ? `<img src="${html(cover)}" alt="">` : '<span aria-hidden="true">+</span>'}</span><strong class="goty-pick-title">${html(game?.title || "Choose your pick")}</strong></button>${key !== "fun" ? `<button class="icon-button goty-remove" type="button" data-remove-category="${html(key)}" aria-label="${game ? "Clear " + html(game.title) + " from " + html(label) : "Remove " + html(label) + " category"}" data-sound-action="delete">×</button>` : ""}</article>`;
+    return `<article class="goty-card goty-mobile-card${game ? "" : " goty-mobile-empty"}"><button class="goty-category-choice" type="button" data-pick="${html(key)}" aria-label="${html(label + ': ' + (game?.title || 'Choose a game'))}"><span class="goty-category">${html(label)}</span><span class="goty-cover ${cover ? "" : "goty-empty-cover"}">${cover ? `<img src="${html(cover)}" alt="">` : '<span aria-hidden="true">+</span>'}</span><strong class="goty-pick-title">${html(game?.title || "Choose your game")}</strong></button>${key !== "fun" ? `<button class="icon-button goty-remove" type="button" data-remove-category="${html(key)}" aria-label="${game ? "Clear " + html(game.title) + " from " + html(label) : "Remove " + html(label) + " category"}" data-sound-action="delete">×</button>` : ""}</article>`;
   }).join("") + (categoryState.active.length < MAX_GOTY_CATEGORIES ? '<article class="goty-card goty-mobile-card goty-add-card"><button class="goty-category-choice" type="button" data-add-category aria-label="Add categories"><span class="goty-cover goty-empty-cover"><span class="goty-add-content"><span class="goty-add-plus" aria-hidden="true">+</span><span>Add category</span></span></span></button></article>' : "");
   const generation = ++previewGeneration;
   if (mobileLayout.matches) return;
@@ -119,6 +172,7 @@ function render() {
       if (generation !== previewGeneration) return;
       const node = await waitForPublicPoster($("#pickingPoster"), markup);
       if (generation !== previewGeneration) return;
+      bindCategoryReordering(node);
       for (const card of node.querySelectorAll("[data-choose]")) {
         card.addEventListener("click", () => openPicker(card.dataset.choose));
         card.addEventListener("keydown", event => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); openPicker(card.dataset.choose); } });
@@ -142,9 +196,7 @@ $("#mobilePicks").addEventListener("click", event => {
   if (event.target.closest("[data-add-category]")) { openCategories(); return; }
   const remove = event.target.closest("[data-remove-category]");
   if (remove) {
-    const key = remove.dataset.removeCategory;
-    if (picks()[key]) { delete picks()[key]; save(); render(); }
-    else removeCategory(key);
+    removeCategory(remove.dataset.removeCategory);
     return;
   }
   const pick = event.target.closest("[data-pick]"); if (pick) openPicker(pick.dataset.pick);
@@ -158,8 +210,77 @@ function resizePickingPoster() {
 }
 new ResizeObserver(resizePickingPoster).observe($("#pickingViewport"));
 
+function moveCategory(key, targetKey) {
+  if (mobileLayout.matches || key === targetKey) return;
+  const from = categoryState.active.indexOf(key), to = categoryState.active.indexOf(targetKey);
+  if (from < 0 || to < 0) return;
+  categoryState.active.splice(from, 1);
+  categoryState.active.splice(to, 0, key);
+  save(); render();
+}
+
+function bindCategoryReordering(node) {
+  let drag = null, suppressClick = false;
+  const doc = node.ownerDocument;
+  const items = [...node.querySelectorAll("[data-category]")];
+  const clearTargets = () => items.forEach(item => item.classList.remove("is-drop-target"));
+  node.addEventListener("dragstart", event => event.preventDefault());
+  doc.addEventListener("click", event => {
+    if (!suppressClick) return;
+    suppressClick = false; event.preventDefault(); event.stopImmediatePropagation();
+  }, true);
+  node.addEventListener("pointerdown", event => {
+    suppressClick = false;
+    if (mobileLayout.matches || event.pointerType !== "mouse" || event.button !== 0 || event.target.closest("button")) return;
+    const item = event.target.closest("[data-category]");
+    if (item) {
+      event.preventDefault();
+      drag = { item, id:event.pointerId, x:event.clientX, y:event.clientY, active:false, target:null };
+    }
+  });
+  doc.addEventListener("pointermove", event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    if (!drag.active && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+    if (!drag.active) {
+      drag.active = true; drag.item.setPointerCapture(event.pointerId); drag.item.classList.add("is-dragging");
+    }
+    event.preventDefault();
+    clearTargets();
+    drag.target = doc.elementFromPoint(event.clientX, event.clientY)?.closest("[data-category]");
+    if (drag.target !== drag.item) drag.target?.classList.add("is-drop-target");
+  });
+  const endDrag = event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const current = drag; drag = null;
+    clearTargets(); current.item.classList.remove("is-dragging");
+    if (current.item.hasPointerCapture(event.pointerId)) current.item.releasePointerCapture(event.pointerId);
+    if (!current.active) return;
+    suppressClick = true;
+    if (event.type === "pointerup" && current.target) moveCategory(current.item.dataset.category, current.target.dataset.category);
+  };
+  doc.addEventListener("pointerup", endDrag);
+  doc.addEventListener("pointercancel", endDrag);
+  for (const item of items) {
+    for (const image of item.querySelectorAll("img")) image.draggable = false;
+    const heading = item.querySelector(".goty-export-category");
+    heading.tabIndex = 0;
+    heading.title = "Drag to reorder, or use Alt + Left / Right";
+    heading.addEventListener("keydown", event => {
+      if (!event.altKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      event.preventDefault();
+      const index = categoryState.active.indexOf(item.dataset.category);
+      const target = categoryState.active[index + (event.key === "ArrowLeft" ? -1 : 1)];
+      if (target) {
+        moveCategory(item.dataset.category, target);
+        previewWork.then(() => $("#pickingPoster").contentDocument?.querySelector(`[data-category="${item.dataset.category}"] .goty-export-category`)?.focus());
+      }
+    });
+  }
+}
+
 function removeCategory(key) {
   if (key === "fun") return;
+  if (picks()[key]) { delete picks()[key]; save(); render(); return; }
   categoryState.active = categoryState.active.filter(id => id !== key);
   if (key.startsWith("custom-")) { categoryState.custom = categoryState.custom.filter(row => row.key !== key); delete picks()[key]; }
   save(); render(); renderCategoryOptions();
@@ -327,7 +448,7 @@ async function loadResults(query) {
   const awardCategory = definition(activeCategory)?.[2];
   if (!query && (!award || !awardCategory || !award[activeCategory]?.length)) { $("#searchStatus").textContent = awardCategory ? "No nominee suggestions are available for this year. Search for your own pick." : ""; return; }
   if (query && query.length < 2) { $("#searchStatus").textContent = "Type at least two characters."; return; }
-  $("#searchStatus").textContent = "Finding games…";
+  $("#searchStatus").textContent = "Fetching games…";
   try {
     const response = await fetch("/api/goty?" + new URLSearchParams({ year, category: activeCategory.startsWith("custom-") ? "custom" : activeCategory, q: query }), { signal: searchController.signal });
     const data = await response.json();
@@ -405,6 +526,8 @@ fetch("/version.json", { cache: "no-store" }).then(response => response.ok ? res
     if (!data) return;
     if (!data.settings || typeof data.settings !== "object") return;
     site = data.settings;
+    hostDataReady = true;
+    renderHostImport();
     const excludedId = site.gameOfTheYear?.[year]?.picks?.disappointment;
     hostDisappointment = (data.games || []).find(game => String(game.id) === String(excludedId)) || null;
     applyTheme();

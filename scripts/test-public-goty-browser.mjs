@@ -31,6 +31,9 @@ try {
   const preview = page.frameLocator("#pickingPoster");
   const waitSections = async count => { await preview.locator("[data-choose]").nth(count - 1).waitFor(); await page.waitForFunction(count => document.querySelector("#pickingPoster").contentDocument?.querySelectorAll("[data-choose]").length === count, count); };
   await page.waitForFunction(() => document.documentElement.classList.contains("theme-font-antique"));
+  await waitSections(7);
+  assert.equal(await preview.locator('[data-category="award-anticipated"] .goty-export-category').textContent(), "Most Anticipated Game");
+  await preview.locator('[data-remove-category="award-anticipated"]').click();
   await waitSections(6);
   assert.equal(await preview.locator('[data-choose="disappointment"]').count(), 0);
   assert.equal(await page.title(), "My GOTYs 2026"); assert.equal(await page.locator("h1").innerText(), "Showcase your games of 2026");
@@ -39,16 +42,29 @@ try {
   assert.equal(await preview.locator('[data-category="fun"] .goty-export-category').textContent(), "MY GOTY");
   const categoryOrder = () => preview.locator("[data-category]").evaluateAll(items => items.map(item => item.dataset.category));
   const waitCategoryOrder = order => page.waitForFunction(order => JSON.stringify([...document.querySelector("#pickingPoster").contentDocument.querySelectorAll("[data-category]")].map(item => item.dataset.category)) === JSON.stringify(order), order);
-  const dragCategory = async (from, to) => {
+  const dragCategory = async (from, to, cancel = false) => {
     await page.locator("#pickingViewport").scrollIntoViewIfNeeded();
     const source = await preview.locator(`[data-category="${from}"] .goty-export-category`).boundingBox();
     const target = await preview.locator(`[data-category="${to}"] .goty-export-category`).boundingBox();
     await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
     await page.mouse.down();
     await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
+    const ghost = preview.locator(".goty-drag-ghost");
+    assert.equal(await ghost.isVisible(), true, "A ghost follows the pointer while dragging");
+    assert.ok(Number(await ghost.evaluate(el => getComputedStyle(el).opacity)) < 1, "Drag ghost is translucent");
+    assert.ok(Number(await preview.locator(`[data-category="${from}"]`).evaluate(el => getComputedStyle(el).opacity)) < 1, "Original category is dimmed");
+    assert.ok(await preview.locator(`[data-category]:not([data-category="${from}"])`).first().evaluate(el => el.getAnimations().some(animation => animation.playState === "running")), "Other categories shake during dragging");
+    await page.emulateMedia({ reducedMotion:"reduce" });
+    assert.equal(await preview.locator(`[data-category]:not([data-category="${from}"])`).first().evaluate(el => el.getAnimations().length), 0, "Reduced motion disables shaking");
+    await page.emulateMedia({ reducedMotion:"no-preference" });
+    if (process.env.GOTY_DRAG_SCREENSHOT) await page.locator("#pickingViewport").screenshot({ path:process.env.GOTY_DRAG_SCREENSHOT });
+    if (cancel) await page.keyboard.press("Escape");
     await page.mouse.up();
+    assert.equal(await preview.locator(".goty-drag-ghost,.is-reordering").count(), 0, "Drop or cancellation removes drag effects");
   };
   const initialOrder = await categoryOrder();
+  await dragCategory("fun", "multiplayer", true);
+  assert.deepEqual(await categoryOrder(), initialOrder, "Cancelling a drag preserves category order");
   await dragCategory("fun", "multiplayer");
   const reordered = ["singleplayer", "multiplayer", "fun", ...initialOrder.slice(3)];
   await page.waitForFunction(order => JSON.stringify(JSON.parse(localStorage.getItem("gamelist:public-goty:v1")).categoryStates["2026"].active) === JSON.stringify(order), reordered);
@@ -75,7 +91,10 @@ try {
   assert.equal(await preview.locator('[data-add-category]').innerText(), "+\nAdd category");
   assert.equal(await preview.locator('[data-add-category]').evaluate(el => getComputedStyle(el).color), "rgb(255, 255, 255)");
   await preview.locator('[data-add-category]').hover();
-  await page.waitForFunction(() => { const style=getComputedStyle(document.querySelector("#pickingPoster").contentDocument.querySelector("[data-add-category]")); return style.color === "rgb(0, 92, 255)" && style.borderTopColor === "rgb(0, 92, 255)"; });
+  await page.waitForFunction(() => { const style=getComputedStyle(document.querySelector("#pickingPoster").contentDocument.querySelector("[data-add-category]")); return style.color === "rgb(242, 163, 102)" && style.borderTopColor === "rgb(242, 163, 102)"; });
+  await preview.locator('[data-choose="singleplayer"]').hover();
+  assert.equal(await preview.locator('[data-choose="singleplayer"] .goty-export-add').evaluate(el => getComputedStyle(el).color), "rgb(242, 163, 102)");
+  assert.equal(await preview.locator('[data-choose="singleplayer"] h2').evaluate(el => getComputedStyle(el).color), "rgb(242, 163, 102)");
   assert.equal(await preview.locator('.goty-export-cover-fallback').first().evaluate(el => getComputedStyle(el).backgroundImage), "none");
   assert.equal(await page.locator("#download").evaluate(el => getComputedStyle(el).position), "fixed");
   assert.equal(await page.locator("#download").isVisible(), false);
@@ -91,8 +110,8 @@ try {
   assert.equal(await page.locator("#themeControl,#themeTrigger,#themeMenu").count(), 0);
   assert.equal(await page.locator("#pickingViewport").evaluate(el => getComputedStyle(el).borderRadius), "16px");
   assert.equal(await page.locator(".brand span").textContent(), "Gamelist");
-  assert.equal(await page.locator(".brand-mark").getAttribute("src"), "assets/branding/Icon.png");
-  assert.equal(await page.locator("link[rel='icon']").getAttribute("href"), "assets/branding/Icon.png");
+  assert.match(await page.locator(".brand-mark").getAttribute("src"), /^data:image\/png/);
+  assert.equal(await page.locator("link[rel='icon']").getAttribute("href"), await page.locator(".brand-mark").getAttribute("src"));
   assert.equal(await page.getByRole("link", { name: /Host your Gamelist/ }).locator(".github-icon").count(), 1);
   const hostActions = await page.locator(".goty-top-actions").evaluate(el => [...el.children].map(node => node.id || node.tagName)); assert.deepEqual(hostActions, ["localSoundToggle", "A"]);
   await page.waitForFunction(() => document.querySelector("#localSoundToggle svg"));
@@ -137,6 +156,18 @@ try {
   };
   assert.ok(await dragHero(-90)>500, "Mouse dragging left advances the desktop carousel");
   assert.ok(await dragHero(90)<-500, "Mouse dragging right rewinds the desktop carousel");
+  for (const side of [.25, .75]) {
+    for (const dy of [-70, 70]) {
+      const x = desktopHero.x + desktopHero.width * side, y = desktopHero.y + desktopHero.height / 2;
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.mouse.move(x, y + dy, { steps:6 });
+      const tilt = await page.locator("#heroArt").evaluate(el => parseFloat(el.style.getPropertyValue("--hero-tilt")));
+      assert.ok(dy < 0 ? tilt > -12 && tilt <= -2 : tilt < -12 && tilt >= -22, "Vertical dragging tilts the carousel within a small range on either side");
+      await page.mouse.up();
+      assert.equal(await page.locator("#heroArt").evaluate(el => el.style.getPropertyValue("--hero-tilt")), "", "Releasing restores the resting tilt");
+      await page.waitForFunction(() => document.querySelector("#heroRing").getAnimations()[0].playState === "running");
+    }
+  }
   assert.match(await page.locator(".goty-hero-cover").first().evaluate(el => getComputedStyle(el,"::after").backgroundImage), /43, 43, 43/);
 
   assert.ok((await page.locator("#heroRing img").evaluateAll(images => images.map(img => img.src))).every(src => src.includes("nominee-") && !src.includes("nominee-6")), "Hero uses award nominees and excludes the host's disappointment");
@@ -148,6 +179,10 @@ try {
   // Add an award category, reach the limit, then delete a section in the mockup.
   await openCategoryList();
   assert.equal(await page.locator('[data-category-option="fun"]').isDisabled(), true);
+  assert.equal(await page.locator('[data-category-option="fun"] > span').textContent(), "MY GOTY");
+  assert.equal(await page.locator('[data-category-option="singleplayer"] > span').textContent(), "Favorite Singleplayer");
+  assert.equal(await page.locator('[data-category-option="disappointment"] > span').textContent(), "Biggest Disappointment");
+  assert.equal(await page.locator('#otherCategory').textContent(), "Add a custom category");
   const categoryBoxes = await page.locator("#categoryOptions > button").evaluateAll(nodes => nodes.slice(0,4).map(el => { const r=el.getBoundingClientRect(); return {x:r.x,y:r.y}; }));
   assert.ok(categoryBoxes[0].x < categoryBoxes[1].x && categoryBoxes[1].x < categoryBoxes[2].x && Math.abs(categoryBoxes[0].y-categoryBoxes[2].y)<1 && categoryBoxes[3].y>categoryBoxes[0].y, "Category options have three columns on desktop");
   assert.equal(await page.locator('[data-category-option="award-direction"]').count(), 1);
@@ -191,6 +226,11 @@ try {
   await page.waitForFunction(() => document.querySelector("#pickingPoster").contentDocument?.querySelector(".goty-preview-count")?.textContent === "1 / 8");
   await page.waitForFunction(() => document.querySelectorAll("#heroRing img").length===1 && document.querySelector("#heroRing img").src.includes("fixture.jpg"));
   await waitSections(8); await preview.locator('[data-choose="fun"]').click(); await page.getByRole("button", { name: /Award GOTY 1/ }).first().click();
+  await preview.locator('[data-remove-category="fun"]').click();
+  await page.waitForFunction(() => !document.querySelector("#pickingPoster").contentDocument?.querySelector('[data-remove-category="fun"]'));
+  assert.equal(await preview.locator('[data-choose="fun"]').count(), 1, "Clearing MY GOTY preserves the required category");
+  assert.equal(await page.locator("#download").isDisabled(), true);
+  await preview.locator('[data-choose="fun"]').click(); await page.getByRole("button", { name: /Award GOTY 1/ }).first().click();
   assert.equal(await page.locator("#download").isDisabled(), false);
   assert.equal(await page.locator("#download").isVisible(), true);
   await page.locator("#download").hover();
@@ -245,7 +285,7 @@ try {
     assert.ok(cards[1].x > cards[0].x && Math.abs(cards[1].y - cards[0].y) < 1 && cards[2].y > cards[0].y, `Two columns at ${width}px: ${JSON.stringify(cards.slice(0, 3))}`);
     const overflow = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, nodes: [...document.body.querySelectorAll("*")].filter(node => node.getBoundingClientRect().right > innerWidth + 1).map(node => ({ tag: node.id || node.className || node.tagName, text: node.textContent.slice(0, 60), parent: node.parentElement.className, right: node.getBoundingClientRect().right })).slice(0, 10) }));
     assert.ok(overflow.width <= width, JSON.stringify(overflow));
-    assert.equal(await page.locator('#mobilePicks [data-remove-category="fun"]').count(), 0);
+    assert.equal(await page.locator('#mobilePicks [data-remove-category="fun"]').count(), 1);
     assert.equal(await page.locator(".goty-host-button span").isVisible(), false);
     assert.equal(await page.locator(".goty-host-button").evaluate(el => getComputedStyle(el).width), "42px");
     await page.evaluate(() => { document.activeElement?.blur(); scrollTo({top:0,behavior:"instant"}); });
@@ -339,7 +379,10 @@ try {
   assert.deepEqual(eightSectionExport.rows, [4, 4]); assert.equal(eightSectionExport.fits, true); assert.equal(eightSectionExport.removeButtons, 0);
   if (process.env.GOTY_SCREENSHOT) await page.screenshot({ path: process.env.GOTY_SCREENSHOT, fullPage: true });
   await page.setViewportSize({width:390,height:1000});
-  await page.evaluate(() => { const saved=JSON.parse(localStorage.getItem("gamelist:public-goty:v1")); delete saved.years["2026"].fun; localStorage.setItem("gamelist:public-goty:v1",JSON.stringify(saved)); });
+  await page.locator('#mobilePicks [data-remove-category="fun"]').click();
+  assert.equal(await page.locator('#mobilePicks [data-remove-category="fun"]').count(), 0, "Empty MY GOTY has no close button on mobile");
+  assert.equal(await page.locator('#mobilePicks [data-pick="fun"]').count(), 1);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("gamelist:public-goty:v1")).years["2026"].fun), undefined, "Clearing MY GOTY is saved");
   await page.reload(); await page.locator("#mobilePicks").waitFor({state:"visible"});
   await page.evaluate(() => scrollTo({top:0,behavior:"instant"}));
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".goty-nav")).opacity === "1");

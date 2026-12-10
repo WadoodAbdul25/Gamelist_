@@ -37,7 +37,7 @@ const server = http.createServer(async (req, res) => {
     let body = await readFile(file);
     if (path.basename(file) === 'app.js') body = Buffer.from(body.toString() + `
 window.gotyLayoutTest = count => {
- const games=GAME_OF_YEAR_CATEGORIES.map(([key],i)=>({id:'goty-'+i,title:'Game '+i,platform:'PS5',section:'backlog',completedAt:'2026-06-01',releaseDate:'2026-01-01',genres:[],tags:key==='indie'?['Indie']:[],multiplayer:key==='multiplayer',owners:['Tester']}));
+ const games=GAME_OF_YEAR_CATEGORIES.map(([key],i)=>({id:'goty-'+i,title:'Game '+i,platform:'PS5',section:key==='anticipated'?'upcoming':'backlog',completedAt:key==='anticipated'?'':'2026-06-01',releaseDate:'2026-01-01',genres:[],tags:key==='indie'?['Indie']:[],multiplayer:key==='multiplayer',owners:['Tester']}));
  state.games=games;state.gotyYear='2026';state.settings.gotyAlwaysShow=true;
  state.settings.gameOfTheYear={'2026':{picks:Object.fromEntries(GAME_OF_YEAR_CATEGORIES.slice(0,count).map(([key],i)=>[key,games[i].id]))}};
  gameOfTheYearYears=()=>['2026'];renderGameOfTheYear();
@@ -74,6 +74,14 @@ try {
     assert.ok(Math.abs(center(rows[0])-center(rows.at(-1)))<1,'Short final row centered');
    }
    assert.ok(layout.scroll<=layout.width,'No horizontal overflow');
+   const panels=await grid.locator('.goty-card').evaluateAll(cards=>cards.map(card=>{
+    const cover=card.getBoundingClientRect(), panel=card.querySelector('.goty-hover-info').getBoundingClientRect();
+    return {cardWidth:cover.width,panelWidth:panel.width,left:panel.left-cover.left,right:cover.right-panel.right};
+   }));
+   for(const panel of panels){
+    assert.ok(Math.abs(panel.cardWidth-panel.panelWidth)<1,`Info panel fills its card at ${width}px with ${count} picks: ${JSON.stringify(panel)}`);
+    assert.ok(Math.abs(panel.left)<1 && Math.abs(panel.right)<1,'Info panel aligns with both card edges');
+   }
   }
  }
  console.log('GOTY grid: 0-7 picks across mobile, narrow desktop and wide desktop; wide single row retained, balanced wrapping and centered final rows verified.');

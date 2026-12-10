@@ -50,7 +50,7 @@ const GAME_OF_YEAR_CATEGORIES = [
   ["indie", "FAVORITE INDIE"],
   ["soundtrack", "FAVORITE SOUNDTRACK"],
   ["surprise", "BIGGEST SURPRISE"],
-  ["disappointment", "BIGGEST DISAPPOINTMENT"],
+  ["anticipated", "MOST ANTICIPATED"],
 ];
 const GAME_RATING_CATEGORIES = [
   ["gameplay", "Gameplay"],
@@ -1838,8 +1838,10 @@ function normalizeGameOfTheYear(value = {}) {
     if (!cleanYear || !entry || typeof entry !== "object") return null;
     const picks = entry.picks && typeof entry.picks === "object" ? entry.picks : entry;
     const cleanPicks = Object.fromEntries(GAME_OF_YEAR_CATEGORIES.map(([key]) => [key, String(picks[key] || "")]));
+    const legacyDisappointment = String(picks.disappointment || entry.legacyPicks?.disappointment || "");
     return [cleanYear, {
       picks: cleanPicks,
+      ...(legacyDisappointment ? { legacyPicks:{ disappointment:legacyDisappointment } } : {}),
       published: gameOfTheYearComplete(cleanPicks),
       updatedAt: String(entry.updatedAt || ""),
     }];
@@ -1851,7 +1853,7 @@ function gameOfTheYearComplete(picks = {}) {
 }
 
 function gameOfTheYearCategoryOptional(key) {
-  return key === "disappointment";
+  return key === "anticipated";
 }
 
 function gameOfTheYearCategoriesComplete(picks = {}, categories = GAME_OF_YEAR_CATEGORIES) {
@@ -1862,7 +1864,9 @@ function gameOfTheYearCategoriesValid(picks = {}, categories = GAME_OF_YEAR_CATE
   const gameMap = new Map((Array.isArray(games) ? games : []).map((game) => [game.id, game]));
   return categories.every(([key]) => {
     if (gameOfTheYearCategoryOptional(key) && !picks[key]) return true;
-    const game = gameMap.get(picks[key]);
+    const game = key === "anticipated"
+      ? gameById(picks[key])
+      : gameMap.get(picks[key]);
     return Boolean(game) && gameOfTheYearGameAllowedForCategory(game, key);
   });
 }
@@ -3853,13 +3857,13 @@ function renderGameOfTheYear() {
   el.gotyEditButton.title = tt("Edit");
   el.gotyEditButton.setAttribute("aria-label", tt("Edit"));
   el.gotySaveButton.hidden = !gameOfTheYearCategoriesValid(picks, activeCategories, candidates);
-  el.gotySaveButton.innerHTML = downloadIcon();
+  el.gotySaveButton.innerHTML = svgAsset("icons/actions/download-animated");
   el.gotySaveButton.title = tt("Download");
   el.gotySaveButton.setAttribute("aria-label", tt("Download"));
   const gotyCards = categories.map(([key, label]) => {
     const labelText = tt(label);
     const game = gameById(picks[key]);
-    const isFilled = Boolean(game && candidateIds.has(game.id) && gameOfTheYearGameAllowedForCategory(game, key));
+    const isFilled = Boolean(game && (key === "anticipated" || candidateIds.has(game.id)) && gameOfTheYearGameAllowedForCategory(game, key));
     return { key, labelText, game, isFilled };
   }).filter(({ isFilled }) => isFilled);
   const wrappedColumns = gotyCards.length > 2 ? Math.min(3, Math.ceil(gotyCards.length / 2)) : Math.max(1, gotyCards.length);
@@ -3868,11 +3872,10 @@ function renderGameOfTheYear() {
   el.gotyGrid.style.setProperty("--goty-bottom-start", String(wrappedColumns - gotyCards.length % wrappedColumns + 1));
   el.gotyGrid.hidden = !gotyCards.length;
   el.gotyGrid.innerHTML = gotyCards.map(({ labelText, game }, index) => {
-    const edgeClass = index >= gotyCards.length - 2 ? "goty-card-edge-right" : index === 0 ? "goty-card-edge-left" : "";
     const bottomStartClass = index === gotyCards.length - gotyCards.length % wrappedColumns && gotyCards.length % wrappedColumns ? "goty-card-centered-row-start" : "";
     const cover = coverDisplayUrl(game.cover || "") || platformLogo(game.platform || "PS5");
     return `
-      <button class="goty-card ${edgeClass} ${bottomStartClass}" type="button" data-id="${escapeHtml(game.id)}" aria-label="${escapeHtml(`${labelText}: ${game.title}`)}">
+      <button class="goty-card ${bottomStartClass}" type="button" data-id="${escapeHtml(game.id)}" aria-label="${escapeHtml(`${labelText}: ${game.title}`)}">
         <span class="goty-category">${escapeHtml(labelText)}</span>
         <span class="goty-cover"><img src="${escapeHtml(cover)}" alt="" loading="lazy" decoding="async"></span>
         ${gameOfTheYearHoverInfo(game, "goty-hover-info")}
@@ -3912,7 +3915,7 @@ function openGameOfTheYearDialog(year = currentGameOfTheYear(), options = {}) {
   if (copy) {
     copy.textContent = shouldAutofillPicks
       ? tt("We guessed your picks. Review each category and change anything you want.")
-      : tt("Choose one finished game for every category.");
+      : tt("Choose your favorites from the games you played, plus your most anticipated game from Radar.");
   }
   if (el.gotyPickerOrder) {
     state.gotyPickerOrder = normalizeGameOfTheYearPickerOrder(state.gotyPickerOrder || gotyOrderForDefault(state.settings.defaultOrder));
@@ -4169,7 +4172,7 @@ function renderGameOfTheYearPicker(games, picks) {
   const allowRepeats = games.length < 6;
   const activeKeys = new Set(categories.map(([key]) => key));
   const pickedIds = new Set(categories.map(([key]) => {
-    const game = games.find((item) => item.id === picks[key]);
+    const game = key === "anticipated" ? gameById(picks[key]) : games.find((item) => item.id === picks[key]);
     return game && gameOfTheYearGameAllowedForCategory(game, key) ? game.id : "";
   }).filter(Boolean));
   el.gotyPickerGrid.innerHTML = categories.map(([key, label]) => {
@@ -4177,7 +4180,7 @@ function renderGameOfTheYearPicker(games, picks) {
     const selectedId = picks[key] || "";
     const pickedElsewhere = allowRepeats ? new Set() : new Set([...pickedIds].filter((id) => id !== selectedId));
     const categoryGames = gameOfTheYearChoicesForCategory(key, games);
-    const selectedGame = categoryGames.find((game) => game.id === selectedId);
+    const selectedGame = key === "anticipated" ? gameById(selectedId) : categoryGames.find((game) => game.id === selectedId);
     const choices = categoryGames.filter((game) => game.id !== selectedId);
     return `
     <section class="goty-picker-field" data-goty-category="${escapeHtml(key)}">
@@ -4284,7 +4287,7 @@ async function saveGameOfTheYearFromForm(event) {
     ...state.settings,
     gameOfTheYear: {
       ...(state.settings.gameOfTheYear || {}),
-      [year]: { picks, published: true, updatedAt: new Date().toISOString() },
+      [year]: { ...state.settings.gameOfTheYear?.[year], picks, published: true, updatedAt: new Date().toISOString() },
     },
   });
   if (state.settings.gameOfTheYear?.[year]) {
@@ -4470,21 +4473,30 @@ function gameOfTheYearCategoriesForYear(year, games = gameOfTheYearCandidateGame
   const hasSingleplayer = playedGames.some((game) => gameOfTheYearGameAllowedForCategory(game, "singleplayer"));
   const hasMultiplayer = playedGames.some((game) => gameOfTheYearGameAllowedForCategory(game, "multiplayer"));
   const hasIndie = playedGames.some(gameHasIndieTag);
-  const hasDisappointment = playedGames.length > 5;
+  const hasAnticipated = gameOfTheYearAnticipatedGames().length > 0 || Boolean(gameById(state.settings.gameOfTheYear?.[year]?.picks?.anticipated));
   return GAME_OF_YEAR_CATEGORIES.filter(([key]) => {
     if (key === "singleplayer") return hasSingleplayer;
     if (key === "multiplayer") return hasMultiplayer;
     if (key === "indie") return hasIndie;
-    if (key === "disappointment") return hasDisappointment;
+    if (key === "anticipated") return hasAnticipated;
     return true;
   });
 }
 
 function gameOfTheYearChoicesForCategory(category, games = []) {
+  if (category === "anticipated") {
+    return sortedGameOfTheYearChoices(gameOfTheYearAnticipatedGames())
+      .sort((a, b) => Number(Boolean(String(b.preorderStore || "").trim())) - Number(Boolean(String(a.preorderStore || "").trim())));
+  }
   return games.filter((game) => gameOfTheYearGameAllowedForCategory(game, category));
 }
 
+function gameOfTheYearAnticipatedGames() {
+  return activeGames().filter(game => !game.playing && game.section === "upcoming");
+}
+
 function gameOfTheYearGameAllowedForCategory(game, category) {
+  if (category === "anticipated") return Boolean(game && !game.deletedAt);
   if (category === "singleplayer") return !game?.multiplayer && !game?.coop;
   if (category === "multiplayer") return Boolean(game?.multiplayer || game?.coop);
   if (category === "indie") return gameHasIndieTag(game);
@@ -4502,7 +4514,7 @@ function gameOfTheYearAutoPicks(year, games = gameOfTheYearCandidateGames(year),
   const picks = { ...previousPicks };
   const usedIds = new Set();
   categories.forEach(([key]) => {
-    const current = games.find((game) => game.id === picks[key]);
+    const current = key === "anticipated" ? gameById(picks[key]) : games.find((game) => game.id === picks[key]);
     if (current && gameOfTheYearGameAllowedForCategory(current, key) && (allowRepeats || !usedIds.has(current.id))) {
       usedIds.add(current.id);
       return;
@@ -4522,6 +4534,7 @@ function gameOfTheYearAutoPicks(year, games = gameOfTheYearCandidateGames(year),
 function gameOfTheYearBestRatedChoice(category, games = [], usedIds = new Set()) {
   const choices = gameOfTheYearChoicesForCategory(category, games)
     .filter((game) => !usedIds.has(game.id));
+  if (category === "anticipated") return choices[0] || null;
   const sorted = choices.sort((a, b) => {
     const scoreA = gameOfTheYearCategoryRatingValue(a, category);
     const scoreB = gameOfTheYearCategoryRatingValue(b, category);
@@ -4535,7 +4548,6 @@ function gameOfTheYearBestRatedChoice(category, games = [], usedIds = new Set())
 function gameOfTheYearCategoryRatingValue(game, category) {
   const ratings = normalizeGameRatings(game?.ratings);
   if (category === "soundtrack") return ratings.soundtrack ? ratings.soundtrack * 2 : ratingScoreValue(game) || 0;
-  if (category === "disappointment") return -(ratingScoreValue(game) ?? 10);
   return ratingScoreValue(game) || 0;
 }
 
@@ -12318,9 +12330,9 @@ async function toggleEditMode() {
     state.canEdit = false;
     sessionStorage.removeItem(SESSION_KEY);
     sessionStorage.removeItem(`${SESSION_KEY}:password`);
-    fetch("/api/auth", { method: "DELETE" }).catch(() => {});
-    localStorage.setItem("gamelist-editor-signal", String(Date.now()));
     render();
+    await fetch("/api/auth", { method: "DELETE" }).catch(() => {});
+    localStorage.setItem("gamelist-editor-signal", String(Date.now()));
     return;
   }
   await ensureEditMode();
